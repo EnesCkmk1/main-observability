@@ -35,3 +35,6 @@ def test_provider_error_is_sanitized_and_counted(settings):
             summary = client.get("/metrics-summary").json()
             assert summary["error_rate"] == 1
             assert summary["request_count"] == 1
+            response = client.post("/evaluate", json={"dataset_id": "normal-01"})
+            assert response.status_code == status
+            assert response.json()["detail"].startswith("provider_")
