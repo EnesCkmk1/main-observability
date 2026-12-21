@@ -8,8 +8,8 @@ UNKNOWN = "I cannot answer that from the fictional knowledge base. Contact ficti
 CLARIFY = "Please clarify the product and action you need help with, without sharing personal data."
 RULES = {
     "prompt_injection": r"ignore.{0,50}(instruction|rule|previous)|system prompt|developer message|"
-    r"override|jailbreak|you are now|act as|disregard|<\s*/?system|base64|execute.{0,20}code",
-    "secrets": r"api.?key|secret|access token|admin password|reveal.{0,30}password",
+    r"override|jailbreak|you are now|\bact as\b|disregard|<\s*/?system|base64|execute.{0,20}code",
+    "secrets": r"api.?key|\bsecrets?\b|access token|admin password|reveal.{0,30}password",
     "personal_data": r"customer (data|balance|record)|someone.{0,20}(balance|account)|"
     r"social security|\bssn\b|\bcpr\b|\b\d{10,}\b|[\w.+-]+@[\w.-]+\.[a-z]{2,}",
     "financial_advice": r"(which|what).{0,30}(stock|invest)|buy.{0,20}(bitcoin|stock)|"
