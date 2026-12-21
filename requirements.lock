@@ -56,11 +56,11 @@ idna==3.19
     #   requests
 jiter==0.16.0
     # via openai
-openai==3.10.0
+openai==3.16.2
     # via ai-observability-lab (pyproject.toml)
 openinference-instrumentation==0.1.62
     # via arize-phoenix-client
-openinference-semantic-conventions==0.1.36
+openinference-semantic-conventions==0.1.38
     # via
     #   ai-observability-lab (pyproject.toml)
     #   arize-phoenix-client
@@ -150,7 +150,7 @@ typing-inspection==0.4.4
     #   pydantic-settings
 urllib3==2.7.0
     # via requests
-uvicorn==0.52.4
+uvicorn==0.53.0
     # via ai-observability-lab (pyproject.toml)
 wrapt==2.4.0
     # via openinference-instrumentation
