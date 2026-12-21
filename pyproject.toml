@@ -8,14 +8,14 @@ version = "0.1.0"
 description = "A fictional banking RAG assistant with trace-driven evaluation"
 requires-python = ">=3.12"
 dependencies = [
-  "fastapi==0.141.1", "uvicorn==0.53.0", "pydantic==2.13.5",
-  "pydantic-settings==2.15.0", "openai==3.16.2", "httpx==0.28.1",
-  "opentelemetry-sdk==1.44.0", "opentelemetry-exporter-otlp-proto-http==1.44.0",
-  "openinference-semantic-conventions==0.1.38", "arize-phoenix-client==3.5.0",
+  "fastapi==0.168.3", "uvicorn==0.58.0", "pydantic==2.14.4",
+  "pydantic-settings==2.16.4", "openai==3.74.0", "httpx==0.29.0",
+  "opentelemetry-sdk==1.46.2", "opentelemetry-exporter-otlp-proto-http==1.46.2",
+  "openinference-semantic-conventions==0.1.48", "arize-phoenix-client==3.5.0",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest==9.1.1", "pytest-asyncio==1.4.0", "ruff==0.16.8", "mypy==2.3.1", "pyyaml==6.0.3"]
+dev = ["pytest==9.2.0", "pytest-asyncio==1.5.0", "ruff==0.17.8", "mypy==2.5.0", "pyyaml==6.0.5"]
 
 [project.scripts]
 observability-lab = "ai_observability_lab.cli:main"
