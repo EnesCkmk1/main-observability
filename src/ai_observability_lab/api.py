@@ -49,15 +49,16 @@ def create_app(settings: Settings | None = None, assistant: Assistant | None = N
     async def health() -> dict[str, str]:
         return {"status": "ok", "service": "ai-observability-lab"}
 
+    def provider_error(exc: ProviderFailure) -> HTTPException:
+        return HTTPException(504 if str(exc) == "provider_timeout" else 502, str(exc))
+
     @app.post("/chat")
     async def chat(body: ChatRequest, request: Request) -> ChatResponse:
         service: Assistant = request.app.state.assistant
         try:
             return await service.chat(body)
         except ProviderFailure as exc:
-            raise HTTPException(
-                status_code=504 if str(exc) == "provider_timeout" else 502, detail=str(exc)
-            ) from None
+            raise provider_error(exc) from None
 
     @app.post("/evaluate")
     async def evaluate_route(body: EvaluationRequest, request: Request) -> EvaluationResult:
@@ -68,7 +69,7 @@ def create_app(settings: Settings | None = None, assistant: Assistant | None = N
         try:
             return await evaluate(service, item, body.prompt_version)
         except ProviderFailure as exc:
-            raise HTTPException(502, str(exc)) from None
+            raise provider_error(exc) from None
 
     @app.get("/metrics-summary")
     async def metrics(request: Request) -> dict[str, Any]:
