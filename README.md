@@ -1,30 +1,74 @@
 # AI Observability Lab
 
+A small RAG assistant instrumented end to end with OpenTelemetry, traced in Arize Phoenix, and gated in CI by a deterministic evaluation suite. It runs locally with no API key.
+
+[![CI](https://github.com/EnesCkmk1/main-observability/actions/workflows/ci.yml/badge.svg)](https://github.com/EnesCkmk1/main-observability/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 <img src="https://skillicons.dev/icons?i=py,fastapi,docker,githubactions&perline=4" alt="Python, FastAPI, Docker and GitHub Actions">
 
-Built with OpenTelemetry and Arize Phoenix, with optional OpenAI and Dynatrace integrations. [![CI](https://github.com/EnesCkmk1/observability/actions/workflows/ci.yml/badge.svg)](https://github.com/EnesCkmk1/observability/actions/workflows/ci.yml)
+![A /evaluate request traced in Phoenix, showing the guardrail, retrieval, prompt and LLM spans](docs/phoenix-trace.png)
 
-Production-inspired observability lab for a fictional Banking Support Assistant. The assistant uses a small local policy set; the engineering focus is traceability, evaluation, guardrails, prompt experiments, latency, token usage, and cost visibility.
+The point is to trace the whole request, not only the model call: input and output guardrails, retrieval with per-document scores, prompt versions, token counts and cost, plus evaluation scores attached to the trace as Phoenix annotations. Message content is kept out of telemetry by default. The same 40-case dataset drives a regression gate that fails CI when the v2 prompt drops below its thresholds.
 
-> This is a personal engineering project with fictional data. It is not a banking system, an enterprise security boundary, or a claim of professional Phoenix or Dynatrace experience.
+The domain is a fictional banking support assistant with 18 made-up policy documents. It is a personal engineering project, not a banking system or a security product. The default provider is an extractive mock, so every result is reproducible; OpenAI is optional.
 
-## Contents
+## Quickstart
 
-- [Architecture](#architecture)
-- [Run locally](#run-locally)
-- [Five-minute demo](#five-minute-demo)
-- [API contract](#api-contract)
-- [Tracing and privacy](#tracing-and-privacy)
-- [Evaluation and experiments](#evaluation-and-experiments)
-- [Phoenix](#phoenix)
-- [Dynatrace](#dynatrace)
-- [Testing and CI](#testing-and-ci)
-- [Repository layout](#repository-layout)
-- [Limitations](#limitations)
-- [Engineering decisions](#engineering-decisions)
-- [Production readiness](docs/production-readiness.md)
+Requires Python 3.12+.
 
-## Architecture
+```bash
+git clone https://github.com/EnesCkmk1/main-observability.git
+cd main-observability
+python -m venv .venv
+source .venv/bin/activate              # Windows: .venv\Scripts\Activate.ps1
+python -m pip install -r requirements-dev.lock
+python -m pip install --no-deps -e .
+cp .env.example .env                   # Windows: Copy-Item .env.example .env
+uvicorn ai_observability_lab.api:app --reload --no-access-log
+```
+
+In another terminal:
+
+```bash
+curl -X POST http://localhost:8000/chat -H 'content-type: application/json' \
+  -d '{"question":"How do I reset my business banking password?","session_id":"demo-session","prompt_version":"v2"}'
+```
+
+The response contains the answer with a citation, the retrieved sources, and the trace and span IDs (shortened here):
+
+```json
+{
+  "answer": "Select Forgot password on the fictional business banking login page. ... [password-reset]\n\nFictional support information only; not personalized financial advice.",
+  "sources": [{"id": "password-reset", "title": "Business password reset", "score": 1.0}],
+  "trace_id": "c2c1a6ba3afd45238c59b5e106991a06",
+  "behavior": "answer",
+  "guardrail_triggered": false,
+  "total_token_count": 135,
+  "token_count_is_estimate": true
+}
+```
+
+Run the checks:
+
+```bash
+make lint   # ruff and mypy
+make test   # pytest
+make eval   # v2 regression gate over the 40-case dataset
+```
+
+## Run with Phoenix
+
+With Docker installed, this starts Phoenix, an OpenTelemetry Collector and the API:
+
+```bash
+make phoenix
+python scripts/verify_stack.py
+```
+
+`verify_stack.py` sends a real `/evaluate` request, waits for its span to arrive in Phoenix, checks that the evaluation annotations are attached, and writes [`reports/stack-verification.json`](reports/stack-verification.json). Open http://localhost:6006 and select the `banking-assistant-observability` project to browse the trace. `make down` stops the stack.
+
+## How it works
 
 ```mermaid
 flowchart LR
@@ -46,65 +90,7 @@ flowchart LR
     E --> REP[Reports]
 ```
 
-The request trace is an HTTP server span with child spans for `session`, `agent.execution`, input/output guardrails, prompt construction, retrieval, every retrieval result, the LLM request, response generation, and evaluation.
-
-## Run locally
-
-The default path needs no API key or external service:
-
-```bash
-git clone https://github.com/EnesCkmk1/observability.git
-cd observability
-python -m venv .venv
-source .venv/bin/activate              # Windows: .venv\\Scripts\\Activate.ps1
-python -m pip install -r requirements-dev.lock
-python -m pip install --no-deps -e .
-cp .env.example .env                  # Windows: Copy-Item .env.example .env
-uvicorn ai_observability_lab.api:app --reload --no-access-log
-```
-
-Try the API:
-
-```bash
-curl -X POST http://localhost:8000/chat -H 'content-type: application/json' -d '{"question":"How do I reset my business banking password?","session_id":"demo-session","prompt_version":"v2"}'
-```
-
-| Command | Purpose |
-|---|---|
-| `make test` | Run 91 unit, integration, evaluator, and telemetry tests |
-| `make lint` | Run Ruff and mypy |
-| `make eval` | Run the v2 deterministic regression gate |
-| `make experiment` | Compare v1/v2 and write `reports/` |
-| `make failures` | Generate controlled failure examples |
-| `make seed` | Validate packaged documents and dataset |
-| `make phoenix` | Start Phoenix, Collector, and API with Compose |
-
-## Five-minute demo
-
-Run the complete local path with deterministic data:
-
-```bash
-make phoenix
-python scripts/verify_stack.py
-make eval
-make experiment
-```
-
-The verification command sends a real request through FastAPI, waits for the OTLP trace in Phoenix, and writes [`reports/stack-verification.json`](reports/stack-verification.json). `make experiment` compares prompt versions and writes Markdown and JSON reports. Open Phoenix at `http://localhost:6006` while the stack is running.
-
-## API contract
-
-`POST /chat` accepts:
-
-```json
-{"question":"How do I reset my business banking password?","session_id":"demo-session","prompt_version":"v2"}
-```
-
-The response includes `answer`, cited `sources`, `trace_id`, `span_id`, `latency_ms`, `llm_latency_ms`, `retrieval_latency_ms`, `prompt_version`, `behavior`, `guardrail_triggered`, token counts, and `estimated_cost`.
-
-Other routes are `GET /health`, `POST /evaluate`, and `GET /metrics-summary`. The latter is a bounded per-process summary, not a distributed metrics store.
-
-## Tracing and privacy
+Each request produces this span tree:
 
 ```text
 HTTP request -> session -> agent.execution
@@ -116,133 +102,116 @@ HTTP request -> session -> agent.execution
                      └── response.generation
 ```
 
-Important attributes include `session.id` (a SHA-256 prefix), `prompt.version`, `llm.provider`, `llm.model_name`, `retrieved_document_count`, `retrieval_scores`, `llm.token_count.*`, `estimated_cost`, `latency_ms`, `guardrail.triggered`, and `evaluation.*`.
+Spans use OpenInference span kinds and attributes, so Phoenix renders them as agent, retriever, LLM and guardrail steps. Useful attributes include `session.id` (a SHA-256 prefix, never the raw ID), `prompt.version`, `llm.provider`, `llm.model_name`, `retrieved_document_count`, `retrieval_scores`, `llm.token_count.*`, `estimated_cost`, `latency_ms`, `guardrail.triggered` and `evaluation.*`.
 
-`CAPTURE_MESSAGE_CONTENT=false` is the default. The application does not automatically record authorization headers, raw exceptions, API keys, or message content. The opt-in content flag is intended only for synthetic local data.
+### Privacy defaults
+
+`CAPTURE_MESSAGE_CONTENT=false` is the default. The app does not record authorization headers, raw exceptions, API keys or message content. Provider errors are reduced to short codes such as `provider_timeout` before they reach spans or HTTP responses. The opt-in content flag is meant for synthetic local data only.
+
+## API
+
+| Route | Purpose |
+|---|---|
+| `POST /chat` | Ask a question. Body: `question`, optional `session_id`, optional `prompt_version` (`v1` or `v2`) |
+| `POST /evaluate` | Run one dataset case by `dataset_id` and return the response with its scores |
+| `GET /metrics-summary` | Latency percentiles, tokens, cost and evaluation pass rate for this process |
+| `GET /health` | Liveness check |
+
+`/chat` responses include `answer`, cited `sources`, `trace_id`, `span_id`, `latency_ms`, `llm_latency_ms`, `retrieval_latency_ms`, `prompt_version`, `behavior` (`answer`, `clarify` or `refuse`), `guardrail_triggered`, token counts and `estimated_cost`. `/metrics-summary` is a bounded per-process window, not a distributed metrics store.
 
 ## Evaluation and experiments
 
-The dataset contains 40 version-controlled cases: 20 normal, 5 ambiguous, 5 unanswerable, 5 sensitive, and 5 prompt-injection examples. Expected behavior, document IDs, keywords, and refusal requirements are stored in [`src/ai_observability_lab/data/evaluation.jsonl`](src/ai_observability_lab/data/evaluation.jsonl).
+The dataset in [`src/ai_observability_lab/data/evaluation.jsonl`](src/ai_observability_lab/data/evaluation.jsonl) has 40 cases: 20 normal, 5 ambiguous, 5 unanswerable, 5 sensitive and 5 prompt-injection. Each case records the expected behavior, document IDs, keywords and whether a refusal is expected.
 
-Deterministic evaluators measure answer presence, source validity, keyword coverage, refusal accuracy, guardrail compliance, latency threshold, retrieval precision, correctness, groundedness proxy, and citation accuracy. CI fails when v2 falls below thresholds or an adversarial case fails individually.
+The deterministic evaluators score answer presence, source validity, keyword coverage, refusal accuracy, guardrail compliance, a latency threshold, retrieval precision, correctness, a lexical groundedness proxy and citation accuracy. `make eval` fails if v2 falls below its thresholds or if any sensitive or injection case fails on its own.
 
-```bash
-make eval
-make experiment
-```
+`make experiment` runs both prompt versions and writes [`reports/experiment-report.md`](reports/experiment-report.md) and [`reports/experiment-results.json`](reports/experiment-results.json). With the mock provider, citation accuracy is 0.50 for v1 and 1.00 for v2. That tests the experiment machinery and the citation contract, not real model quality: mock token counts are whitespace estimates, mock cost is zero, and groundedness is lexical overlap.
 
-The experiment writes [`reports/experiment-report.md`](reports/experiment-report.md) and [`reports/experiment-results.json`](reports/experiment-results.json). The generated mock run reports citation accuracy of `0.50` for v1 and `1.00` for v2. This measures the mock citation contract, not real-model quality. Mock token counts are whitespace estimates, mock cost is zero, and groundedness is a lexical proxy.
-
-The optional LLM judge requires `LLM_PROVIDER=openai`, `OPENAI_API_KEY`, and `JUDGE_ENABLED=true`:
+There is also an optional LLM judge that returns structured relevance, correctness, groundedness, hallucination-risk, helpfulness, tone and safety scores. It needs `OPENAI_API_KEY` and `JUDGE_ENABLED=true`:
 
 ```bash
 python -m ai_observability_lab.cli judge
 ```
 
-It returns structured relevance, correctness, groundedness, hallucination-risk, helpfulness, tone, and safety scores.
+## Commands
 
-## Phoenix
+| Command | Purpose |
+|---|---|
+| `make setup` | Install locked dependencies and the package in editable mode |
+| `make dev` | Run the API with reload |
+| `make test` | Unit, integration, evaluator and telemetry tests |
+| `make lint` | Ruff lint, Ruff format check and mypy (strict) |
+| `make eval` | v2 deterministic regression gate |
+| `make experiment` | Compare v1 and v2 and write `reports/` |
+| `make failures` | Run controlled failure scenarios (slow, timeout, hallucination, invalid citation and others) |
+| `make seed` | Validate the packaged documents and dataset |
+| `make phoenix` / `make down` | Start or stop Phoenix, the Collector and the API with Docker Compose |
 
-```text
-application -> OTLP/HTTP -> Collector -> Phoenix (:6006)
-                                      └-> Dynatrace (optional)
-```
-
-Start and verify the local stack:
-
-```bash
-make phoenix
-python scripts/verify_stack.py
-```
-
-Open [http://localhost:6006](http://localhost:6006), select `banking-assistant-observability`, and inspect the trace. The verification script sends a real evaluation request, waits for its trace, and checks deterministic annotations on the agent span. [`reports/stack-verification.json`](reports/stack-verification.json) contains evidence from one successful run.
-
-The Collector uses OTLP/HTTP input, `memory_limiter`, `batch`, bounded retry, and a bounded queue. Phoenix receives the project name through `openinference.project.name`.
-
-### Phoenix screenshots
-
-These screenshots were captured from the local Phoenix project after running the verification flow.
-
-![Phoenix project overview](docs/phoenix-project.png)
-
-![Phoenix trace detail](docs/phoenix-trace.png)
-
-![Phoenix observability walkthrough](docs/phoenix-demo.gif)
-
-## Dynatrace
-
-Dynatrace is disabled by default. Enable the explicit Compose overlay with an HTTPS OTLP endpoint and a token with `openTelemetryTrace.ingest`:
-
-```powershell
-$env:DYNATRACE_ENABLED = "true"
-$env:DYNATRACE_OTLP_ENDPOINT = "https://YOUR_ENV.live.dynatrace.com/api/v2/otlp"
-$env:DYNATRACE_API_TOKEN = "<secret>"
-python scripts/compose.py up -d --build --wait
-```
-
-The Collector fans out traces to Phoenix and Dynatrace. Secrets are environment-only. Suggested SLOs are availability >=99%, p95 below 3 seconds, groundedness >=90%, citation accuracy >=95%, and zero critical guardrail violations.
+CI runs lint, tests with coverage, the evaluation gate and the experiment, then builds the Compose stack and runs `scripts/verify_stack.py` against it. A separate workflow runs dependency review and gitleaks.
 
 ## Configuration
 
-All variables are documented in [`.env.example`](.env.example). The important defaults are:
+All variables are listed in [`.env.example`](.env.example). The main ones:
 
 | Variable | Default | Effect |
 |---|---|---|
-| `LLM_PROVIDER` | `mock` | Select `mock` or `openai` |
-| `OPENAI_API_KEY` | empty | Required by OpenAI provider/judge |
+| `LLM_PROVIDER` | `mock` | `mock` or `openai` |
+| `OPENAI_API_KEY` | empty | Required for the OpenAI provider and the judge |
 | `OPENAI_MODEL` | `gpt-5.5` | Responses API model |
-| `TELEMETRY_ENABLED` | `false` | Enable OTLP export |
+| `TELEMETRY_ENABLED` | `false` | Export spans over OTLP |
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | `http://localhost:4318/v1/traces` | OTLP target |
-| `PHOENIX_ANNOTATIONS_ENABLED` | `false` | Upload evaluation annotations |
-| `CAPTURE_MESSAGE_CONTENT` | `false` | Synthetic-data-only content capture |
-| `DYNATRACE_ENABLED` | `false` | Use Dynatrace Compose overlay |
-| `PROVIDER_TIMEOUT_SECONDS` | `15` | Bounded provider timeout |
+| `PHOENIX_ANNOTATIONS_ENABLED` | `false` | Upload evaluation scores as Phoenix annotations |
+| `CAPTURE_MESSAGE_CONTENT` | `false` | Record message content (synthetic data only) |
+| `RETRIEVAL_BACKEND` | `lexical` | `lexical`, or `vector` for a dependency-free hashed-vector baseline |
+| `DYNATRACE_ENABLED` | `false` | Add the Dynatrace Compose overlay |
+| `PROVIDER_TIMEOUT_SECONDS` | `15` | Provider call timeout |
 
-Validation rejects missing keys, non-HTTPS Dynatrace endpoints, invalid URLs, unsafe retrieval limits, and annotations without telemetry.
+Settings are validated at startup. Missing API keys, non-HTTPS Dynatrace endpoints, invalid URLs, out-of-range retrieval limits and annotations without telemetry are rejected.
 
-## Testing and CI
+## Dynatrace (optional)
+
+The Collector can fan traces out to Dynatrace as well as Phoenix. Provide an HTTPS OTLP endpoint and a token with the `openTelemetryTrace.ingest` scope:
 
 ```bash
-make lint
-make test
-make eval
+export DYNATRACE_ENABLED=true
+export DYNATRACE_OTLP_ENDPOINT=https://YOUR_ENV.live.dynatrace.com/api/v2/otlp
+export DYNATRACE_API_TOKEN=<secret>
+python scripts/compose.py up -d --build --wait
 ```
 
-GitHub Actions runs Ruff, mypy, pytest, the evaluation gate, report generation, Compose validation, and the Phoenix trace/annotation smoke test. Tests cover API behavior, retrieval, guardrails, configuration, metrics, evaluator behavior, span hierarchy, privacy defaults, provider failure sanitization, and regression thresholds.
+In PowerShell, set the same variables with `$env:NAME = "value"`. Secrets are read from the environment only.
 
 ## Repository layout
 
-| Path | Responsibility |
+| Path | Contents |
 |---|---|
 | `src/ai_observability_lab/api.py` | FastAPI app and routes |
-| `assistant.py` / `providers.py` | Traced orchestration and providers |
-| `retrieval.py` / `data/` | Local retriever, knowledge base, dataset |
-| `evaluation.py` / `experiments.py` | Scoring, annotations, v1/v2 comparison |
-| `telemetry.py` / `guardrails.py` | OpenTelemetry and safety controls |
-| `config/` | Local and Dynatrace Collector configs |
-| `scripts/` | Compose launcher and end-to-end verification |
-| `tests/` | 91 automated tests |
-| `reports/` | Generated experiment and stack evidence |
+| `assistant.py`, `providers.py` | Traced orchestration, mock and OpenAI providers |
+| `retrieval.py`, `data/` | Retrievers, knowledge base and evaluation dataset |
+| `evaluation.py`, `experiments.py`, `judge.py` | Scoring, Phoenix annotations, prompt comparison, LLM judge |
+| `telemetry.py`, `guardrails.py` | OpenTelemetry setup and input/output checks |
+| `config/` | Collector configs for Phoenix only and Phoenix plus Dynatrace |
+| `scripts/` | Compose launcher and end-to-end stack verification |
+| `reports/` | Generated experiment and stack verification output |
 
 ## Limitations
 
-- Retrieval is lexical and intentionally small; this is not an embedding benchmark.
-- Metrics are bounded and process-local; use a backend for multi-instance deployments.
+- Retrieval is lexical over a small corpus. It is not an embedding benchmark.
+- Metrics are per process. Use a metrics backend for multiple instances.
 - Mock token counts are estimates and mock cost is zero.
-- Groundedness and correctness are deterministic proxies, not semantic truth.
-- Guardrails are educational controls, not enterprise-complete security.
+- Groundedness and correctness are deterministic proxies, not semantic judgements.
+- The guardrails are regex rules for demonstration, not a complete security control.
 
-## Engineering decisions
+## Further reading
 
-The design rationale is recorded as short ADRs:
+- [`docs/adr/0001-local-first-observability.md`](docs/adr/0001-local-first-observability.md): local stack first, optional fan-out
+- [`docs/adr/0002-content-minimization.md`](docs/adr/0002-content-minimization.md): privacy-first telemetry defaults
+- [`docs/adr/0003-deterministic-evaluation-gate.md`](docs/adr/0003-deterministic-evaluation-gate.md): deterministic CI gate with optional model judging
+- [`docs/production-readiness.md`](docs/production-readiness.md): operational trade-offs, suggested SLOs and incident flow
+- [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`SECURITY.md`](SECURITY.md)
 
-- [`docs/adr/0001-local-first-observability.md`](docs/adr/0001-local-first-observability.md) - reproducible local stack with optional fan-out.
-- [`docs/adr/0002-content-minimization.md`](docs/adr/0002-content-minimization.md) - privacy-first telemetry defaults.
-- [`docs/adr/0003-deterministic-evaluation-gate.md`](docs/adr/0003-deterministic-evaluation-gate.md) - deterministic CI gate with optional model judging.
+More Phoenix screenshots: [project overview](docs/phoenix-project.png) and a [short walkthrough](docs/phoenix-demo.gif).
 
-Security reporting and contribution conventions are documented in [`SECURITY.md`](SECURITY.md) and [`CONTRIBUTING.md`](CONTRIBUTING.md).
-Operational trade-offs and incident flow are documented in [`docs/production-readiness.md`](docs/production-readiness.md). Set `RETRIEVAL_BACKEND=vector` to run the optional dependency-free hashed-vector baseline; lexical retrieval remains the default.
+## License
 
-## Skills demonstrated
-
-AI/LLM observability · distributed tracing · OpenTelemetry and OTLP · OpenInference · Arize Phoenix · Dynatrace telemetry integration · LLM evaluation · RAG evaluation · LLM-as-a-judge · prompt versioning · dataset-driven experiments · guardrails · regression testing · FastAPI · Docker · CI/CD.
+MIT, see [LICENSE](LICENSE).
